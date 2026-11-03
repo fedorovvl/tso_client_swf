@@ -15,6 +15,7 @@
         import flash.display.BitmapData;
         import flash.events.Event;
         import flash.events.MouseEvent;
+        import flash.filters.BitmapFilter;
         import flash.filters.GlowFilter;
         import flash.geom.Point;
         import GUI.Assets.gAssetManager;
@@ -37,6 +38,7 @@
         import mx.containers.Canvas;
         import mx.controls.Image;
         import mx.controls.TileList;
+        import mx.core.UIComponent;
         import mx.events.FlexEvent;
         import mx.events.ItemClickEvent;
         import mx.events.PropertyChangeEvent;
@@ -97,7 +99,6 @@
             favoriteIcon.addEventListener(MouseEvent.MOUSE_OVER, onFavoriteIconMouseOver);
             favoriteIcon.addEventListener(MouseEvent.MOUSE_OUT, onFavoriteIconMouseOut);
             favoriteIcon.addEventListener("toolTipCreate", createRemoveBuffTooltip);
-            cStarMenuFavoritesManager.getInstance().addEventListener("favoritesChanged", onFavoritesChanged, false, 0, true);
             removeIcon.addEventListener("toolTipCreate", createRemoveBuffTooltip);
             removeIcon.addEventListener("click", deleteIconClickHandler);
             unassignIcon.addEventListener("click", deleteIconClickHandler);
@@ -139,10 +140,8 @@
             {
                 this.backgroundIcon.filters = [new GlowFilter(16777130)];
             };
-            if (this.favoriteIcon && this.favoriteIcon.visible && !cStarMenuFavoritesManager.getInstance().isFavorite(data))
-            {
-                this.favoriteIcon.alpha = 0.75;
-            };
+            this.itemHovered = true;
+            this.refreshFavoriteLook();
         }
 
         protected function onMouseOutIcon(event:Event):void
@@ -151,10 +150,8 @@
             {
                 this.backgroundIcon.filters = [];
             };
-            if (this.favoriteIcon && this.favoriteIcon.visible && !cStarMenuFavoritesManager.getInstance().isFavorite(data))
-            {
-                this.favoriteIcon.alpha = 0.35;
-            };
+            this.itemHovered = false;
+            this.refreshFavoriteLook();
         }
 
         private function deleteIconClickHandler(mouseEvent:MouseEvent):void
@@ -209,7 +206,6 @@
             this.busyAnim.visible = false;
             this.progress.visible = false;
             this.starIcon.visible = false;
-            this.favoriteIcon.visible = false;
             this.showAmount = true;
             if (((!(data == null)) && ((((data is cSpecialist) || (data is cSpecialistGroupStarItem)) || (data is cBuff)) || (data is dBuffVO))))
             {
@@ -581,40 +577,74 @@
             this.dispatchEvent(event);
         }
 
+        private static const FAVORITE_ALPHA_IDLE:Number = 0.35;
+        private static const FAVORITE_ALPHA_ITEM_HOVER:Number = 0.75;
+        private static const FAVORITE_GLOW_ACTIVE:BitmapFilter = new GlowFilter(0x000000, 0.9, 2, 2, 4);
+        private static const FAVORITE_GLOW_HOVER:BitmapFilter = new GlowFilter(0xFFD700, 0.8, 3, 3, 3);
+        private static const FAVORITE_GREY:BitmapFilter = greyFilter();
+
+        private var favoritesListening:Boolean = false;
+        private var favoriteState:Boolean = false;
+        private var itemHovered:Boolean = false;
+        private var favoriteIconHovered:Boolean = false;
+
         private function isInsideStarMenu():Boolean
         {
             if (this.parentDocument is StarMenu) return true;
-            if (owner && (owner.parentDocument is StarMenu)) return true;
-            return false;
+            var ownerComponent:UIComponent = owner as UIComponent;
+            return ownerComponent != null && ownerComponent.parentDocument is StarMenu;
         }
 
+        /**
+         * The star is shown only on star menu cards with an item that can be a favorite.
+         */
         private function updateFavoriteState():void
         {
             if (this.favoriteIcon == null) return;
-            if (!this.contentReady || data == null || (data is int) || !this.isInsideStarMenu())
+            var showToggle:Boolean = this.contentReady && this.isInsideStarMenu()
+                && cStarMenuFavoritesManager.canBeFavorite(data);
+            this.favoriteIcon.visible = showToggle;
+            if (!showToggle)
             {
-                this.favoriteIcon.visible = false;
+                this.favoriteIconHovered = false;
                 return;
             }
-            if (!((data is cSpecialist) || (data is cSpecialistGroupStarItem) || (data is cBuff) || (data is dBuffVO)))
+            var favorites:cStarMenuFavoritesManager = cStarMenuFavoritesManager.getInstance();
+            if (!this.favoritesListening)
             {
-                this.favoriteIcon.visible = false;
-                return;
+                // Only star menu cards listen; the other users of this renderer never show the star.
+                favorites.addEventListener(cStarMenuFavoritesManager.FAVORITES_CHANGED, this.onFavoritesChanged,
+                    false, 0, true);
+                this.favoritesListening = true;
             }
+            this.favoriteState = favorites.isFavorite(data);
+            var favoriteToolTip:String = this.favoriteState
+                ? cStarMenuFavoritesManager.getRemoveFavoriteToolTip()
+                : cStarMenuFavoritesManager.getAddFavoriteToolTip();
+            if (this.favoriteIcon.toolTip != favoriteToolTip)
+            {
+                this.favoriteIcon.toolTip = favoriteToolTip;
+            }
+            this.refreshFavoriteLook();
+        }
 
-            var isFav:Boolean = cStarMenuFavoritesManager.getInstance().isFavorite(data);
-            this.favoriteIcon.visible = true;
-            if (isFav)
+        private function refreshFavoriteLook():void
+        {
+            if (this.favoriteIcon == null || !this.favoriteIcon.visible) return;
+            if (this.favoriteState)
             {
                 this.favoriteIcon.alpha = 1.0;
-                this.favoriteIcon.filters = [new GlowFilter(0x000000, 0.9, 2, 2, 4)];
-                this.favoriteIcon.toolTip = cStarMenuFavoritesManager.getRemoveFavoriteToolTip();
+                this.favoriteIcon.filters = [FAVORITE_GLOW_ACTIVE];
+            }
+            else if (this.favoriteIconHovered)
+            {
+                this.favoriteIcon.alpha = 1.0;
+                this.favoriteIcon.filters = [FAVORITE_GLOW_HOVER];
             }
             else
             {
-                this.favoriteIcon.alpha = 0.35;
-                this.favoriteIcon.filters = [greyFilter()];
-                this.favoriteIcon.toolTip = cStarMenuFavoritesManager.getAddFavoriteToolTip();
+                this.favoriteIcon.alpha = this.itemHovered ? FAVORITE_ALPHA_ITEM_HOVER : FAVORITE_ALPHA_IDLE;
+                this.favoriteIcon.filters = [FAVORITE_GREY];
             }
         }
 
@@ -625,40 +655,25 @@
 
         private function onFavoriteIconClick(event:MouseEvent):void
         {
-            event.stopPropagation();
+            // The star must not use the item: the card listens for clicks in useItemClickHandler.
             event.stopImmediatePropagation();
-            if (data == null) return;
-            cStarMenuFavoritesManager.getInstance().toggleFavorite(data);
-            this.updateFavoriteState();
+            if (this.favoriteIcon.visible)
+            {
+                // The new state comes back with FAVORITES_CHANGED.
+                cStarMenuFavoritesManager.getInstance().toggleFavorite(data);
+            }
         }
 
         private function onFavoriteIconMouseOver(event:MouseEvent):void
         {
-            if (this.favoriteIcon && this.favoriteIcon.visible)
-            {
-                this.favoriteIcon.alpha = 1.0;
-                if (!cStarMenuFavoritesManager.getInstance().isFavorite(data))
-                {
-                    this.favoriteIcon.filters = [new GlowFilter(0xFFD700, 0.8, 3, 3, 3)];
-                }
-            }
+            this.favoriteIconHovered = true;
+            this.refreshFavoriteLook();
         }
 
         private function onFavoriteIconMouseOut(event:MouseEvent):void
         {
-            if (this.favoriteIcon && this.favoriteIcon.visible)
-            {
-                if (cStarMenuFavoritesManager.getInstance().isFavorite(data))
-                {
-                    this.favoriteIcon.alpha = 1.0;
-                    this.favoriteIcon.filters = [new GlowFilter(0x000000, 0.9, 2, 2, 4)];
-                }
-                else
-                {
-                    this.favoriteIcon.alpha = 0.35;
-                    this.favoriteIcon.filters = [greyFilter()];
-                }
-            }
+            this.favoriteIconHovered = false;
+            this.refreshFavoriteLook();
         }
     ]]></mx:Script>
     <gui:Frame id="frame" />
