@@ -90,6 +90,7 @@ package GUI.GAME
         public static const GROUP_GENERALS:int = 8;
         public static const GROUP_EXPLORERS:int = 9;
         public static const GROUP_ADVENTURE_TARGETS:int = 10;
+        public static const GROUP_FAVORITES:int = 11;
 
         private var selectedBuff:cBuff;
         private var mGI:cGameInterface;
@@ -245,7 +246,14 @@ package GUI.GAME
 
         private function filterList(_arg_1:Object, _arg_2:int=0, _arg_3:Vector.<Object>=null):Boolean
         {
-            if ((this.mSelectedGroup >= cStarMenu.GROUP_GEOLOGISTS) && (this.mSelectedGroup <= cStarMenu.GROUP_EXPLORERS))
+            if (this.mSelectedGroup == cStarMenu.GROUP_FAVORITES)
+            {
+                if (!cStarMenuFavoritesManager.getInstance().isFavorite(_arg_1))
+                {
+                    return (false);
+                };
+            }
+            else if ((this.mSelectedGroup >= cStarMenu.GROUP_GEOLOGISTS) && (this.mSelectedGroup <= cStarMenu.GROUP_EXPLORERS))
             {
                 if (!this.matchesSpecialistGroup(_arg_1, this.mSelectedGroup))
                 {
@@ -451,6 +459,10 @@ package GUI.GAME
                 "group":cStarMenu.GROUP_ALL,
                 "icon":gAssetManager.GetClass("StarMenuTabIconAll")
             }, {
+                "toolTip":cStarMenuFavoritesManager.getFavoritesLabel(),
+                "group":cStarMenu.GROUP_FAVORITES,
+                "icon":StarMenuFavoriteTabIcon
+            }, {
                 "toolTip":cLocaManager.GetInstance().GetText(LOCA_GROUP.LABELS, "Specialists"),
                 "group":cStarMenu.GROUP_SPECIALISTS,
                 "icon":gAssetManager.GetClass("StarMenuTabIconSpecialist")
@@ -497,7 +509,19 @@ package GUI.GAME
             this.mGI.channels.SPECIALIST.addPropertyObserver(SpecialistNotifier.NAME_CHANGED, this);
             this.mGI.channels.ZONE.addPropertyObserver(ZoneChannel.COLLECTIBLES_UPDATED, this);
             this.refreshTimer.addEventListener(TimerEvent.TIMER, this.refreshTimerHandler);
+            cStarMenuFavoritesManager.getInstance().addEventListener("favoritesChanged", this.onFavoritesChanged, false, 0, true);
             EnableDragging();
+        }
+
+        private function onFavoritesChanged(event:Event):void
+        {
+            if (this.mSelectedGroup == cStarMenu.GROUP_FAVORITES)
+            {
+                if (this.collection)
+                {
+                    this.collection.refresh();
+                }
+            }
         }
 
         private function removeButtonClick(_arg_1:ItemClickEvent):void
@@ -1052,8 +1076,17 @@ class StarMenuSpecialistTabIcon extends BitmapAsset
 
     private static function createBitmap(_arg_1:String):BitmapData
     {
-        var _local_2:BitmapData = gAssetManager.GetBitmap(_arg_1).bitmapData;
+        var _local_bmp:flash.display.Bitmap = gAssetManager.GetBitmap(_arg_1);
+        if (_local_bmp == null)
+        {
+            return (new BitmapData(22, 22, true, 0));
+        }
+        var _local_2:BitmapData = _local_bmp.bitmapData;
         var _local_3:Rectangle = _local_2.getColorBoundsRect(0xFF000000, 0, false);
+        if (_local_3.width <= 0 || _local_3.height <= 0)
+        {
+            return (new BitmapData(22, 22, true, 0));
+        }
         var _local_4:Number = Math.min(20 / _local_3.width, 20 / _local_3.height);
         var _local_5:BitmapData = new BitmapData(22, 22, true, 0);
         var _local_6:Matrix = new Matrix(_local_4, 0, 0, _local_4, ((22 - (_local_3.width * _local_4)) / 2) - (_local_3.x * _local_4), ((22 - (_local_3.height * _local_4)) / 2) - (_local_3.y * _local_4));
@@ -1083,6 +1116,14 @@ class StarMenuExplorerTabIcon extends StarMenuSpecialistTabIcon
     public function StarMenuExplorerTabIcon()
     {
         super("IconAllExplorers");
+    }
+}
+
+class StarMenuFavoriteTabIcon extends StarMenuSpecialistTabIcon
+{
+    public function StarMenuFavoriteTabIcon()
+    {
+        super("SmallIconStar");
     }
 }
 
