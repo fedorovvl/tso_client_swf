@@ -197,6 +197,7 @@
             var applyResult:Object;
             var buffVO:dBuffVO;
             if (!contentReady) return;
+            this.favoriteTargetTop = FAVORITE_TOP_DEFAULT;
             this.backgroundIcon.source = null;
             this.foregroundIcon.source = null;
             this.foregroundIcon.visible = false;
@@ -262,6 +263,7 @@
                         this.addGemIcon(specialistIcon.bitmapData);
                         this.addEventListener(MouseEvent.MOUSE_OVER, this.onMouseOverIcon);
                         this.addEventListener(MouseEvent.MOUSE_OUT, this.onMouseOutIcon);
+                        this.favoriteTargetTop = FAVORITE_TOP_BELOW_GEM;
                     };
                     this.starIcon.visible = ((specialist.skills.isEmpty()) && (!(specialist.skills.getItems_vector().length == specialist.GetSpecialistDescription().getTraits().length)));
                     this.starIcon.toolTip = cLocaManager.GetInstance().GetText(LOCA_GROUP.TOOLTIP, "StarsOnSpecialist");
@@ -582,11 +584,24 @@
         private static const FAVORITE_GLOW_ACTIVE:BitmapFilter = new GlowFilter(0x000000, 0.9, 2, 2, 4);
         private static const FAVORITE_GLOW_HOVER:BitmapFilter = new GlowFilter(0xFFD700, 0.8, 3, 3, 3);
         private static const FAVORITE_GREY:BitmapFilter = greyFilter();
+        private static const FAVORITE_FILTERS_ACTIVE:Array = [FAVORITE_GLOW_ACTIVE];
+        private static const FAVORITE_FILTERS_HOVER:Array = [FAVORITE_GLOW_HOVER];
+        private static const FAVORITE_FILTERS_GREY:Array = [FAVORITE_GREY];
+        private static const FAVORITE_LOOK_NONE:int = -1;
+        private static const FAVORITE_LOOK_ACTIVE:int = 0;
+        private static const FAVORITE_LOOK_STAR_HOVER:int = 1;
+        private static const FAVORITE_LOOK_ITEM_HOVER:int = 2;
+        private static const FAVORITE_LOOK_IDLE:int = 3;
+        private static const FAVORITE_TOP_DEFAULT:Number = 4;
+        private static const FAVORITE_TOP_BELOW_GEM:Number = 34;
 
         private var favoritesListening:Boolean = false;
         private var favoriteState:Boolean = false;
         private var itemHovered:Boolean = false;
         private var favoriteIconHovered:Boolean = false;
+        private var favoriteLook:int = FAVORITE_LOOK_NONE;
+        private var favoriteIconTop:Number = FAVORITE_TOP_DEFAULT;
+        private var favoriteTargetTop:Number = FAVORITE_TOP_DEFAULT;
 
         private function isInsideStarMenu():Boolean
         {
@@ -603,11 +618,20 @@
             if (this.favoriteIcon == null) return;
             var showToggle:Boolean = this.contentReady && this.isInsideStarMenu()
                 && cStarMenuFavoritesManager.canBeFavorite(data);
-            this.favoriteIcon.visible = showToggle;
+            if (this.favoriteIcon.visible != showToggle)
+            {
+                this.favoriteIcon.visible = showToggle;
+            }
             if (!showToggle)
             {
                 this.favoriteIconHovered = false;
+                this.favoriteLook = FAVORITE_LOOK_NONE;
                 return;
+            }
+            if (this.favoriteIconTop != this.favoriteTargetTop)
+            {
+                this.favoriteIconTop = this.favoriteTargetTop;
+                this.favoriteIcon.setStyle("top", this.favoriteIconTop);
             }
             var favorites:cStarMenuFavoritesManager = cStarMenuFavoritesManager.getInstance();
             if (!this.favoritesListening)
@@ -631,20 +655,39 @@
         private function refreshFavoriteLook():void
         {
             if (this.favoriteIcon == null || !this.favoriteIcon.visible) return;
+            var look:int;
             if (this.favoriteState)
             {
-                this.favoriteIcon.alpha = 1.0;
-                this.favoriteIcon.filters = [FAVORITE_GLOW_ACTIVE];
+                look = FAVORITE_LOOK_ACTIVE;
             }
             else if (this.favoriteIconHovered)
             {
-                this.favoriteIcon.alpha = 1.0;
-                this.favoriteIcon.filters = [FAVORITE_GLOW_HOVER];
+                look = FAVORITE_LOOK_STAR_HOVER;
             }
             else
             {
-                this.favoriteIcon.alpha = this.itemHovered ? FAVORITE_ALPHA_ITEM_HOVER : FAVORITE_ALPHA_IDLE;
-                this.favoriteIcon.filters = [FAVORITE_GREY];
+                look = this.itemHovered ? FAVORITE_LOOK_ITEM_HOVER : FAVORITE_LOOK_IDLE;
+            }
+            if (this.favoriteLook == look) return;
+            this.favoriteLook = look;
+            switch (look)
+            {
+                case FAVORITE_LOOK_ACTIVE:
+                    this.favoriteIcon.alpha = 1.0;
+                    this.favoriteIcon.filters = FAVORITE_FILTERS_ACTIVE;
+                    break;
+                case FAVORITE_LOOK_STAR_HOVER:
+                    this.favoriteIcon.alpha = 1.0;
+                    this.favoriteIcon.filters = FAVORITE_FILTERS_HOVER;
+                    break;
+                case FAVORITE_LOOK_ITEM_HOVER:
+                    this.favoriteIcon.alpha = FAVORITE_ALPHA_ITEM_HOVER;
+                    this.favoriteIcon.filters = FAVORITE_FILTERS_GREY;
+                    break;
+                default:
+                    this.favoriteIcon.alpha = FAVORITE_ALPHA_IDLE;
+                    this.favoriteIcon.filters = FAVORITE_FILTERS_GREY;
+                    break;
             }
         }
 

@@ -299,7 +299,7 @@ package GUI.GAME
             if (IsVisible())
             {
                 this.mLastScrollPosition = this.mPanel.itemList.verticalScrollPosition;
-                this.initialiseBuffList();
+                this.initialiseBuffList(false);
                 this.sortFilteredList();
                 this.mPanel.itemList.verticalScrollPosition = this.mLastScrollPosition;
             };
@@ -515,7 +515,7 @@ package GUI.GAME
 
         private function onFavoritesChanged(event:Event):void
         {
-            if (this.mSelectedGroup == cStarMenu.GROUP_FAVORITES)
+            if (this.mSelectedGroup == cStarMenu.GROUP_FAVORITES && this.IsVisible())
             {
                 if (this.collection)
                 {
@@ -713,7 +713,7 @@ package GUI.GAME
             this.mPanel.itemList.scrollToIndex(0);
         }
 
-        private function initialiseBuffList():void
+        private function initialiseBuffList(refreshCollection:Boolean=true):void
         {
             var _local_2:cSpecialist;
             var _local_3:Array;
@@ -787,9 +787,12 @@ package GUI.GAME
                     _local_1.push(_local_4);
                 };
             };
-            this.collection.source = _local_1;
             this.collection.filterFunction = this.filterList;
-            this.collection.refresh();
+            this.collection.source = _local_1;
+            if (refreshCollection)
+            {
+                this.collection.refresh();
+            };
         }
 
         private function getSpecialistGroupItems():Array
