@@ -4,3 +4,5 @@ assets/version.txt
 assets/theme/swmmo-theme.swf
 compile.log
 linker-config.xml
+generated/
+.idea/
