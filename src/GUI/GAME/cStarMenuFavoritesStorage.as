@@ -9,16 +9,17 @@ package GUI.GAME
     import nLib.cLog;
 
     /**
-     * Keeps the star menu favorites in a JSON file outside the per-AppID AIR storage folder,
-     * so favorites survive restarts even when a launcher rotates the AIR application id.
-     * Existing SharedObject data is migrated automatically; SharedObject remains as fallback
-     * when the filesystem API is unavailable.
+     * Keeps the star menu favorites in a JSON file inside the application directory
+     * (portable across AIR application id changes, right next to client.swf).
+     * Falls back to a user-level directory (%APPDATA%\tso_star_favorites) when the
+     * application directory is read-only, or to SharedObject if File APIs are unavailable.
+     * Existing SharedObject or fallback-file data is migrated automatically.
      */
     public class cStarMenuFavoritesStorage implements IStarMenuFavoritesStorage
     {
         public static const DEFAULT_NAME:String = "tso_star_favorites";
 
-        private static const SHARED_FOLDER:String = "tso_star_favorites";
+        private static const FALLBACK_FOLDER:String = "tso_star_favorites";
         private static const FILE_EXTENSION:String = ".json";
         private static const TEMP_SUFFIX:String = ".tmp";
         private static const LOCAL_PATH:String = "/";
@@ -27,80 +28,146 @@ package GUI.GAME
 
         private var mName:String;
         private var mDirectory:File;
-        private var mFile:File;
-        private var mFileUnavailable:Boolean = false;
+        private var mFallbackDirectory:File;
+        private var mPrimaryFile:File;
+        private var mFallbackFile:File;
+        private var mPrimaryUnavailable:Boolean = false;
+        private var mFallbackUnavailable:Boolean = false;
         private var mSharedObject:SharedObject;
         private var mSharedObjectUnavailable:Boolean = false;
 
-        public function cStarMenuFavoritesStorage(name:String = DEFAULT_NAME, directory:File = null)
+        public function cStarMenuFavoritesStorage(name:String = DEFAULT_NAME, directory:File = null,
+            fallbackDirectory:File = null)
         {
             super();
             mName = name;
             mDirectory = directory;
+            mFallbackDirectory = fallbackDirectory;
         }
 
         internal function get storageFile():File
         {
-            return resolveStorageFile();
+            var primary:File = resolvePrimaryFile();
+            return primary != null ? primary : resolveFallbackFile();
         }
 
         public function read():Object
         {
-            var file:File = resolveStorageFile();
-            if (file != null)
+            var primary:File = resolvePrimaryFile();
+            if (primary != null && primary.exists)
             {
-                if (file.exists)
+                return readFromFile(primary);
+            }
+            var fallback:File = resolveFallbackFile();
+            if (fallback != null && fallback.exists)
+            {
+                var fallbackData:Object = readFromFile(fallback);
+                if (fallbackData != null && primary != null)
                 {
-                    return readFromFile(file);
+                    if (writeToFile(primary, fallbackData))
+                    {
+                        deleteFileQuietly(fallback);
+                    }
+                    else
+                    {
+                        mPrimaryUnavailable = true;
+                    }
                 }
-                var migrated:Object = readFromSharedObject();
-                if (migrated != null && writeToFile(file, migrated))
+                return fallbackData;
+            }
+            var migrated:Object = readFromSharedObject();
+            if (migrated != null)
+            {
+                if (write(migrated))
                 {
                     clearSharedObject(LOCAL_PATH);
                     clearSharedObject(null);
                 }
-                return migrated;
             }
-            return readFromSharedObject();
+            return migrated;
         }
 
         public function write(favorites:Object):Boolean
         {
-            var file:File = resolveStorageFile();
-            if (file != null)
+            var primary:File = resolvePrimaryFile();
+            if (primary != null)
             {
-                return writeToFile(file, favorites);
+                if (writeToFile(primary, favorites))
+                {
+                    return true;
+                }
+                mPrimaryUnavailable = true;
+            }
+            var fallback:File = resolveFallbackFile();
+            if (fallback != null)
+            {
+                return writeToFile(fallback, favorites);
             }
             return writeToSharedObject(favorites);
         }
 
-        private function resolveStorageFile():File
+        private function resolvePrimaryFile():File
         {
-            if (mFile != null || mFileUnavailable)
+            if (mPrimaryFile != null || mPrimaryUnavailable)
             {
-                return mFile;
+                return mPrimaryFile;
             }
             try
             {
-                var dir:File = mDirectory != null ? new File(mDirectory.nativePath) : resolveSharedDirectory();
+                var dir:File = mDirectory != null
+                    ? new File(mDirectory.nativePath)
+                    : (File.applicationDirectory != null ? new File(File.applicationDirectory.nativePath) : null);
                 if (dir != null)
                 {
-                    mFile = dir.resolvePath(mName + FILE_EXTENSION);
+                    mPrimaryFile = dir.resolvePath(mName + FILE_EXTENSION);
                 }
                 else
                 {
-                    mFileUnavailable = true;
+                    mPrimaryUnavailable = true;
                 }
             }
             catch (error:Error)
             {
-                mFileUnavailable = true;
-                cLog.warning(LOG_PREFIX + "file storage is not available: " + error.message);
+                mPrimaryUnavailable = true;
+                cLog.warning(LOG_PREFIX + "application directory storage is not available: " + error.message);
             }
-            return mFile;
+            return mPrimaryFile;
         }
 
-        private static function resolveSharedDirectory():File
+        private function resolveFallbackFile():File
+        {
+            if (mFallbackFile != null || mFallbackUnavailable)
+            {
+                return mFallbackFile;
+            }
+            try
+            {
+                if (mDirectory != null && mFallbackDirectory == null)
+                {
+                    mFallbackUnavailable = true;
+                    return null;
+                }
+                var dir:File = mFallbackDirectory != null
+                    ? new File(mFallbackDirectory.nativePath)
+                    : resolveUserSharedDirectory();
+                if (dir != null)
+                {
+                    mFallbackFile = dir.resolvePath(mName + FILE_EXTENSION);
+                }
+                else
+                {
+                    mFallbackUnavailable = true;
+                }
+            }
+            catch (error:Error)
+            {
+                mFallbackUnavailable = true;
+                cLog.warning(LOG_PREFIX + "fallback file storage is not available: " + error.message);
+            }
+            return mFallbackFile;
+        }
+
+        private static function resolveUserSharedDirectory():File
         {
             if (File.applicationStorageDirectory != null)
             {
@@ -110,12 +177,12 @@ package GUI.GAME
                 var sharedRoot:File = appRoot != null ? appRoot.parent : null;
                 if (sharedRoot != null)
                 {
-                    return sharedRoot.resolvePath(SHARED_FOLDER);
+                    return sharedRoot.resolvePath(FALLBACK_FOLDER);
                 }
             }
             if (File.userDirectory != null)
             {
-                return new File(File.userDirectory.nativePath).resolvePath(SHARED_FOLDER);
+                return new File(File.userDirectory.nativePath).resolvePath(FALLBACK_FOLDER);
             }
             return null;
         }

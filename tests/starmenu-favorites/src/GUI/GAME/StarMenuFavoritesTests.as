@@ -61,7 +61,8 @@ package GUI.GAME
                 test("multi-account and multi-window writes do not overwrite each other", testMultiWindowAndAccountMerge);
                 test("texts: languages and fallback", testTexts);
                 test("texts: game localisation not loaded", testTextsWithoutLoca);
-                test("storage: file round trip outside per-AppID storage", testFileStorage);
+                test("storage: file round trip in application directory", testFileStorage);
+                test("storage: fallback directory is migrated into application directory", testFallbackMigration);
                 test("storage: v1 SharedObject data is migrated to file", testSharedObjectV1Migration);
                 test("storage: legacy data is migrated to file", testLegacyMigration);
                 test("storage: damaged file and legacy data do not break the manager", testDamagedFileAndLegacyData);
@@ -306,6 +307,9 @@ package GUI.GAME
                 check(storage.write({player_42: {"group:1": true}}), "write succeeds");
                 var file:File = storage.storageFile;
                 check(file != null && file.exists, "storage file created");
+                var appDir:String = new File(File.applicationDirectory.nativePath).nativePath;
+                checkEqual(new File(appDir).resolvePath(name + ".json").nativePath, file.nativePath,
+                    "stored directly in applicationDirectory");
                 var appIdRoot:String = new File(File.applicationStorageDirectory.nativePath).parent.nativePath;
                 check(file.nativePath.indexOf(appIdRoot) == -1, "stored outside the per-AppID AIR directory");
                 note("file: " + file.nativePath);
@@ -320,6 +324,28 @@ package GUI.GAME
             finally
             {
                 deleteTestStorage(name);
+            }
+        }
+
+        private function testFallbackMigration():void
+        {
+            var name:String = "tso_star_favorites_test_fb_" + new Date().time;
+            var primaryDir:File = File.createTempDirectory();
+            var fallbackDir:File = File.createTempDirectory();
+            try
+            {
+                var fallbackFile:File = fallbackDir.resolvePath(name + ".json");
+                writeUtf8(fallbackFile, '{"version":1,"favorites":{"player_42":{"group:4":true}}}');
+                var storage:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name, primaryDir, fallbackDir);
+                var manager:cStarMenuFavoritesManager = createManager(storage, PLAYER_ID);
+                check(manager.isFavorite(createGroup(4)), "fallback favorite migrated");
+                check(primaryDir.resolvePath(name + ".json").exists, "written into primary application directory");
+                check(!fallbackFile.exists, "fallback file cleaned up after migration");
+            }
+            finally
+            {
+                try { primaryDir.deleteDirectory(true); } catch (e1:Error) {}
+                try { fallbackDir.deleteDirectory(true); } catch (e2:Error) {}
             }
         }
 
