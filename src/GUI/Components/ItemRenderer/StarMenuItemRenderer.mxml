@@ -15,6 +15,7 @@
         import flash.display.BitmapData;
         import flash.events.Event;
         import flash.events.MouseEvent;
+        import flash.filters.BitmapFilter;
         import flash.filters.GlowFilter;
         import flash.geom.Point;
         import GUI.Assets.gAssetManager;
@@ -27,14 +28,17 @@
         import GUI.Components.SpriteLibAnimation;
         import GUI.Components.ToolTips.cToolTipUtil;
         import GUI.Components.UnassignManeuverButton;
+        import GUI.Components.StarMenu;
         import GUI.GAME.cSpecialistPanel;
         import GUI.GAME.cStarMenu;
+        import GUI.GAME.cStarMenuFavoritesManager;
         import GUI.greyFilter;
         import GUI.Loca.cLocaManager;
         import mx.collections.ArrayCollection;
         import mx.containers.Canvas;
         import mx.controls.Image;
         import mx.controls.TileList;
+        import mx.core.UIComponent;
         import mx.events.FlexEvent;
         import mx.events.ItemClickEvent;
         import mx.events.PropertyChangeEvent;
@@ -87,6 +91,14 @@
             addIcon.source = gAssetManager.GetClass("IconAddSpecialistItem");
             starIcon.source = gAssetManager.GetBitmap("SmallIconStar");
             starIcon.toolTip = cLocaManager.GetInstance().GetText(LOCA_GROUP.TOOLTIP, "StarsOnSpecialist");
+            favoriteIcon.mouseChildren = false;
+            favoriteIcon.buttonMode = true;
+            favoriteIcon.useHandCursor = true;
+            favoriteIcon.source = gAssetManager.GetBitmap("SmallIconStar");
+            favoriteIcon.addEventListener(MouseEvent.CLICK, onFavoriteIconClick);
+            favoriteIcon.addEventListener(MouseEvent.MOUSE_OVER, onFavoriteIconMouseOver);
+            favoriteIcon.addEventListener(MouseEvent.MOUSE_OUT, onFavoriteIconMouseOut);
+            favoriteIcon.addEventListener("toolTipCreate", createRemoveBuffTooltip);
             removeIcon.addEventListener("toolTipCreate", createRemoveBuffTooltip);
             removeIcon.addEventListener("click", deleteIconClickHandler);
             unassignIcon.addEventListener("click", deleteIconClickHandler);
@@ -128,6 +140,8 @@
             {
                 this.backgroundIcon.filters = [new GlowFilter(16777130)];
             };
+            this.itemHovered = true;
+            this.refreshFavoriteLook();
         }
 
         protected function onMouseOutIcon(event:Event):void
@@ -136,6 +150,8 @@
             {
                 this.backgroundIcon.filters = [];
             };
+            this.itemHovered = false;
+            this.refreshFavoriteLook();
         }
 
         private function deleteIconClickHandler(mouseEvent:MouseEvent):void
@@ -181,6 +197,7 @@
             var applyResult:Object;
             var buffVO:dBuffVO;
             if (!contentReady) return;
+            this.favoriteTargetTop = FAVORITE_TOP_DEFAULT;
             this.backgroundIcon.source = null;
             this.foregroundIcon.source = null;
             this.foregroundIcon.visible = false;
@@ -246,6 +263,7 @@
                         this.addGemIcon(specialistIcon.bitmapData);
                         this.addEventListener(MouseEvent.MOUSE_OVER, this.onMouseOverIcon);
                         this.addEventListener(MouseEvent.MOUSE_OUT, this.onMouseOutIcon);
+                        this.favoriteTargetTop = FAVORITE_TOP_BELOW_GEM;
                     };
                     this.starIcon.visible = ((specialist.skills.isEmpty()) && (!(specialist.skills.getItems_vector().length == specialist.GetSpecialistDescription().getTraits().length)));
                     this.starIcon.toolTip = cLocaManager.GetInstance().GetText(LOCA_GROUP.TOOLTIP, "StarsOnSpecialist");
@@ -449,6 +467,7 @@
             {
                 this.amountLabel.toolTip = cLocaManager.GetInstance().FormatNumber(quantity);
             };
+            this.updateFavoriteState();
             dispatchEvent(new FlexEvent(FlexEvent.DATA_CHANGE));
         }
 
@@ -559,10 +578,151 @@
             };
             this.dispatchEvent(event);
         }
+
+        private static const FAVORITE_ALPHA_IDLE:Number = 0.35;
+        private static const FAVORITE_ALPHA_ITEM_HOVER:Number = 0.75;
+        private static const FAVORITE_GLOW_ACTIVE:BitmapFilter = new GlowFilter(0x000000, 0.9, 2, 2, 4);
+        private static const FAVORITE_GLOW_HOVER:BitmapFilter = new GlowFilter(0xFFD700, 0.8, 3, 3, 3);
+        private static const FAVORITE_GREY:BitmapFilter = greyFilter();
+        private static const FAVORITE_FILTERS_ACTIVE:Array = [FAVORITE_GLOW_ACTIVE];
+        private static const FAVORITE_FILTERS_HOVER:Array = [FAVORITE_GLOW_HOVER];
+        private static const FAVORITE_FILTERS_GREY:Array = [FAVORITE_GREY];
+        private static const FAVORITE_LOOK_NONE:int = -1;
+        private static const FAVORITE_LOOK_ACTIVE:int = 0;
+        private static const FAVORITE_LOOK_STAR_HOVER:int = 1;
+        private static const FAVORITE_LOOK_ITEM_HOVER:int = 2;
+        private static const FAVORITE_LOOK_IDLE:int = 3;
+        private static const FAVORITE_TOP_DEFAULT:Number = 4;
+        private static const FAVORITE_TOP_BELOW_GEM:Number = 34;
+
+        private var favoritesListening:Boolean = false;
+        private var favoriteState:Boolean = false;
+        private var itemHovered:Boolean = false;
+        private var favoriteIconHovered:Boolean = false;
+        private var favoriteLook:int = FAVORITE_LOOK_NONE;
+        private var favoriteIconTop:Number = FAVORITE_TOP_DEFAULT;
+        private var favoriteTargetTop:Number = FAVORITE_TOP_DEFAULT;
+
+        private function isInsideStarMenu():Boolean
+        {
+            if (this.parentDocument is StarMenu) return true;
+            var ownerComponent:UIComponent = owner as UIComponent;
+            return ownerComponent != null && ownerComponent.parentDocument is StarMenu;
+        }
+
+        /**
+         * The star is shown only on star menu cards with an item that can be a favorite.
+         */
+        private function updateFavoriteState():void
+        {
+            if (this.favoriteIcon == null) return;
+            var showToggle:Boolean = this.contentReady && this.isInsideStarMenu()
+                && cStarMenuFavoritesManager.canBeFavorite(data);
+            if (this.favoriteIcon.visible != showToggle)
+            {
+                this.favoriteIcon.visible = showToggle;
+            }
+            if (!showToggle)
+            {
+                this.favoriteIconHovered = false;
+                this.favoriteLook = FAVORITE_LOOK_NONE;
+                return;
+            }
+            if (this.favoriteIconTop != this.favoriteTargetTop)
+            {
+                this.favoriteIconTop = this.favoriteTargetTop;
+                this.favoriteIcon.setStyle("top", this.favoriteIconTop);
+            }
+            var favorites:cStarMenuFavoritesManager = cStarMenuFavoritesManager.getInstance();
+            if (!this.favoritesListening)
+            {
+                // Only star menu cards listen; the other users of this renderer never show the star.
+                favorites.addEventListener(cStarMenuFavoritesManager.FAVORITES_CHANGED, this.onFavoritesChanged,
+                    false, 0, true);
+                this.favoritesListening = true;
+            }
+            this.favoriteState = favorites.isFavorite(data);
+            var favoriteToolTip:String = this.favoriteState
+                ? cStarMenuFavoritesManager.getRemoveFavoriteToolTip()
+                : cStarMenuFavoritesManager.getAddFavoriteToolTip();
+            if (this.favoriteIcon.toolTip != favoriteToolTip)
+            {
+                this.favoriteIcon.toolTip = favoriteToolTip;
+            }
+            this.refreshFavoriteLook();
+        }
+
+        private function refreshFavoriteLook():void
+        {
+            if (this.favoriteIcon == null || !this.favoriteIcon.visible) return;
+            var look:int;
+            if (this.favoriteState)
+            {
+                look = FAVORITE_LOOK_ACTIVE;
+            }
+            else if (this.favoriteIconHovered)
+            {
+                look = FAVORITE_LOOK_STAR_HOVER;
+            }
+            else
+            {
+                look = this.itemHovered ? FAVORITE_LOOK_ITEM_HOVER : FAVORITE_LOOK_IDLE;
+            }
+            if (this.favoriteLook == look) return;
+            this.favoriteLook = look;
+            switch (look)
+            {
+                case FAVORITE_LOOK_ACTIVE:
+                    this.favoriteIcon.alpha = 1.0;
+                    this.favoriteIcon.filters = FAVORITE_FILTERS_ACTIVE;
+                    break;
+                case FAVORITE_LOOK_STAR_HOVER:
+                    this.favoriteIcon.alpha = 1.0;
+                    this.favoriteIcon.filters = FAVORITE_FILTERS_HOVER;
+                    break;
+                case FAVORITE_LOOK_ITEM_HOVER:
+                    this.favoriteIcon.alpha = FAVORITE_ALPHA_ITEM_HOVER;
+                    this.favoriteIcon.filters = FAVORITE_FILTERS_GREY;
+                    break;
+                default:
+                    this.favoriteIcon.alpha = FAVORITE_ALPHA_IDLE;
+                    this.favoriteIcon.filters = FAVORITE_FILTERS_GREY;
+                    break;
+            }
+        }
+
+        private function onFavoritesChanged(event:Event):void
+        {
+            this.updateFavoriteState();
+        }
+
+        private function onFavoriteIconClick(event:MouseEvent):void
+        {
+            // The star must not use the item: the card listens for clicks in useItemClickHandler.
+            event.stopImmediatePropagation();
+            if (this.favoriteIcon.visible)
+            {
+                // The new state comes back with FAVORITES_CHANGED.
+                cStarMenuFavoritesManager.getInstance().toggleFavorite(data);
+            }
+        }
+
+        private function onFavoriteIconMouseOver(event:MouseEvent):void
+        {
+            this.favoriteIconHovered = true;
+            this.refreshFavoriteLook();
+        }
+
+        private function onFavoriteIconMouseOut(event:MouseEvent):void
+        {
+            this.favoriteIconHovered = false;
+            this.refreshFavoriteLook();
+        }
     ]]></mx:Script>
     <gui:Frame id="frame" />
     <mx:Image id="backgroundIcon" />
     <mx:Image id="foregroundIcon" />
+    <mx:Image id="favoriteIcon" visible="false" top="4" left="4" width="15" height="15" />
     <gui:RemoveBuffButton id="removeIcon"  top="5" right="5" />
     <gui:UnassignManeuverButton id="unassignIcon" visible="false"  top="5" right="5" />
     <mx:Image id="addIcon" visible="false"  top="5" right="3" />
