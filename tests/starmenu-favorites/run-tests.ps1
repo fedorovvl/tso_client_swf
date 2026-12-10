@@ -24,8 +24,10 @@ $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $testSources = Join-Path $PSScriptRoot "src"
 $appId = "tso.starmenu.favorites.tests"
+$rotatedAppId = "tso.starmenu.favorites.tests.rotated"
 $work = Join-Path ([IO.Path]::GetTempPath()) $appId
 $appStorage = Join-Path $env:APPDATA $appId
+$rotatedAppStorage = Join-Path $env:APPDATA $rotatedAppId
 
 function Quote([string]$value) {
     if ($value -match '\s') { return '"' + $value + '"' }
@@ -91,11 +93,18 @@ $filename = [IO.Path]::GetFileNameWithoutExtension($Launcher)
 $exitCodes = @()
 try {
     if (Test-Path $appStorage) { Remove-Item $appStorage -Recurse -Force }
+    if (Test-Path $rotatedAppStorage) { Remove-Item $rotatedAppStorage -Recurse -Force }
     $exitCodes += Invoke-TestPhase "main"
     $exitCodes += Invoke-TestPhase "restart"
+
+    $appXmlPath = Join-Path $work "META-INF\AIR\application.xml"
+    (Get-Content $appXmlPath -Raw) -replace "<id>$([regex]::Escape($appId))</id>", "<id>$rotatedAppId</id>" | Set-Content $appXmlPath -Encoding UTF8
+    if (Test-Path $appStorage) { Remove-Item $appStorage -Recurse -Force }
+    $exitCodes += Invoke-TestPhase "appid-change"
 }
 finally {
     if (Test-Path $appStorage) { Remove-Item $appStorage -Recurse -Force }
+    if (Test-Path $rotatedAppStorage) { Remove-Item $rotatedAppStorage -Recurse -Force }
     if (-not $KeepWorkDir) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
 }
 

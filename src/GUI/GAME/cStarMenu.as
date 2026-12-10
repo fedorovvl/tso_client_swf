@@ -215,6 +215,7 @@ package GUI.GAME
             this.mPanel.sortCombo.selectedIndex = this.selectedSortIndex;
             this.mPanel.ascending = this.ascending;
             super.Show();
+            cStarMenuFavoritesManager.getInstance().reload();
             this.Refresh();
             this.refreshScrollPosition();
             this.collection.enableAutoUpdate();

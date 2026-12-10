@@ -45,6 +45,7 @@ package GUI.GAME
         private var mStorage:IStarMenuFavoritesStorage;
         private var mPlayerIdProvider:Function;
         private var mFavorites:Object;
+        private var mHasPendingWrite:Boolean = false;
 
         public function cStarMenuFavoritesManager(enforcer:cSingletonEnforcer, storage:IStarMenuFavoritesStorage,
             playerIdProvider:Function)
@@ -141,6 +142,22 @@ package GUI.GAME
             return favorite;
         }
 
+        /**
+         * Reloads favorites from storage so changes made by other client windows take effect.
+         */
+        public function reload():void
+        {
+            if (mHasPendingWrite)
+            {
+                return;
+            }
+            var persisted:Object = mStorage.read();
+            if (persisted != null)
+            {
+                mFavorites = sanitize(persisted);
+            }
+        }
+
         public static function getFavoritesLabel():String
         {
             return getText(TEXT_FAVORITES);
@@ -203,6 +220,15 @@ package GUI.GAME
             {
                 return false;
             }
+            if (!mHasPendingWrite)
+            {
+                var persisted:Object = mStorage.read();
+                if (persisted != null)
+                {
+                    mFavorites = sanitize(persisted);
+                }
+            }
+            bucket = mFavorites[bucketKey];
             if (favorite)
             {
                 if (bucket == null)
@@ -212,7 +238,7 @@ package GUI.GAME
                 }
                 bucket[key] = true;
             }
-            else
+            else if (bucket != null)
             {
                 delete bucket[key];
                 if (isEmpty(bucket))
@@ -221,7 +247,7 @@ package GUI.GAME
                 }
             }
             // A failed write is logged by the storage; the in-memory state stays valid for the session.
-            mStorage.write(mFavorites);
+            mHasPendingWrite = !mStorage.write(mFavorites);
             dispatchEvent(new Event(FAVORITES_CHANGED));
             return true;
         }

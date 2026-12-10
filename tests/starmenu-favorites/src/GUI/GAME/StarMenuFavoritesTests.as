@@ -6,21 +6,26 @@ package GUI.GAME
     import Specialists.cSpecialistGroupStarItem;
     import flash.events.Event;
     import flash.filesystem.File;
+    import flash.filesystem.FileMode;
+    import flash.filesystem.FileStream;
     import flash.net.SharedObject;
     import flash.net.SharedObjectFlushStatus;
     import flash.utils.getTimer;
 
     /**
-     * Unit tests of the star menu favorites: manager (with its texts) and SharedObject storage.
+     * Unit tests of the star menu favorites: manager (with its texts) and persistent storage.
      * Phase "restart" runs in a second process and checks the data stored by phase "main".
      */
     public class StarMenuFavoritesTests
     {
         public static const PHASE_MAIN:String = "main";
         public static const PHASE_RESTART:String = "restart";
+        public static const PHASE_APP_ID_CHANGE:String = "appid-change";
 
         private static const PLAYER_ID:int = 42;
         private static const RESTART_STORAGE:String = "tso_star_favorites_test_restart";
+        private static const RESTART_ROTATED_STORAGE:String = "tso_star_favorites_test_restart_rotated";
+        private static const RESTART_V1_STORAGE:String = "tso_star_favorites_test_restart_v1";
         private static const RESTART_LEGACY_STORAGE:String = "tso_star_favorites_test_restart_legacy";
         private static const SKIP_ERROR_ID:int = 990001;
 
@@ -34,9 +39,14 @@ package GUI.GAME
         public function run(phase:String):int
         {
             mLines.push("phase: " + phase);
-            if (phase == PHASE_RESTART)
+            if (phase == PHASE_APP_ID_CHANGE)
+            {
+                test("storage: favorites survive AIR application id rotation", testAppIdRotationPersistence);
+            }
+            else if (phase == PHASE_RESTART)
             {
                 test("storage: favorites survive a restart", testRestartPersistence);
+                test("storage: v1 SharedObject favorites are migrated after a restart", testRestartV1Migration);
                 test("storage: legacy favorites are migrated after a restart", testRestartMigration);
             }
             else
@@ -48,11 +58,13 @@ package GUI.GAME
                 test("reading does not write, empty buckets are removed", testEmptyBuckets);
                 test("state is restored from the storage", testRestoreFromStorage);
                 test("damaged storage data is ignored", testDamagedData);
+                test("multi-account and multi-window writes do not overwrite each other", testMultiWindowAndAccountMerge);
                 test("texts: languages and fallback", testTexts);
                 test("texts: game localisation not loaded", testTextsWithoutLoca);
-                test("storage: SharedObject round trip and location", testSharedObjectStorage);
-                test("storage: legacy data is migrated", testLegacyMigration);
-                test("storage: damaged legacy data does not break the manager", testDamagedLegacyData);
+                test("storage: file round trip outside per-AppID storage", testFileStorage);
+                test("storage: v1 SharedObject data is migrated to file", testSharedObjectV1Migration);
+                test("storage: legacy data is migrated to file", testLegacyMigration);
+                test("storage: damaged file and legacy data do not break the manager", testDamagedFileAndLegacyData);
                 test("storage: prepare the restart check", prepareRestart);
                 test("performance: isFavorite", testPerformance);
             }
@@ -203,6 +215,36 @@ package GUI.GAME
             check(mixed.isFavorite(createGroup(3)) && !mixed.isFavorite(createGroup(1)), "valid entries next to invalid ones are kept");
         }
 
+        private function testMultiWindowAndAccountMerge():void
+        {
+            var name:String = "tso_star_favorites_test_merge_" + new Date().time;
+            var storage1:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name);
+            var storage2:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name);
+            var storage1Window2:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name);
+            var managerPlayer1:cStarMenuFavoritesManager = createManager(storage1, 101);
+            var managerPlayer2:cStarMenuFavoritesManager = createManager(storage2, 202);
+            var managerPlayer1Win2:cStarMenuFavoritesManager = createManager(storage1Window2, 101);
+            try
+            {
+                check(managerPlayer1.setFavorite(createGroup(1), true), "player 1 adds favorite");
+                check(managerPlayer2.setFavorite(createBuffVO("AddResource", "Wood"), true), "player 2 adds favorite");
+                check(managerPlayer1Win2.setFavorite(createGroup(2), true), "second window of player 1 adds favorite");
+
+                var reloaded1:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(name), 101);
+                var reloaded2:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(name), 202);
+                check(reloaded1.isFavorite(createGroup(1)), "player 1 keeps first favorite after player 2 write");
+                check(reloaded1.isFavorite(createGroup(2)), "player 1 keeps second window favorite");
+                check(reloaded2.isFavorite(createBuff("AddResource", "Wood")), "player 2 favorite preserved");
+
+                managerPlayer1.reload();
+                check(managerPlayer1.isFavorite(createGroup(2)), "reload brings in favorites from other window");
+            }
+            finally
+            {
+                deleteTestStorage(name);
+            }
+        }
+
         // ---- texts ----
 
         private function testTexts():void
@@ -254,63 +296,126 @@ package GUI.GAME
 
         // ---- storage ----
 
-        private function testSharedObjectStorage():void
+        private function testFileStorage():void
         {
             var name:String = "tso_star_favorites_test_" + new Date().time;
             var storage:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name);
-            check(storage.read() == null, "nothing stored at start");
-            check(storage.write({player_42: {"group:1": true}}), "write succeeds");
-            var raw:SharedObject = SharedObject.getLocal(name, "/");
-            checkEqual(1, raw.data.version, "format version");
-            checkEqual('{"player_42":{"group:1":true}}', canonical(raw.data.favorites), "stored favorites");
-            var files:Array = findSharedObjectFiles(name);
-            note("file: " + files.join(", "));
-            checkEqual(name + ".sol", files.join(","), "stored in the root of #SharedObjects, independent of the SWF path");
-            raw.clear();
-            checkEqual(0, findSharedObjectFiles(name).length, "cleanup");
+            try
+            {
+                check(storage.read() == null, "nothing stored at start");
+                check(storage.write({player_42: {"group:1": true}}), "write succeeds");
+                var file:File = storage.storageFile;
+                check(file != null && file.exists, "storage file created");
+                var appIdRoot:String = new File(File.applicationStorageDirectory.nativePath).parent.nativePath;
+                check(file.nativePath.indexOf(appIdRoot) == -1, "stored outside the per-AppID AIR directory");
+                note("file: " + file.nativePath);
+
+                var raw:Object = JSON.parse(readUtf8(file));
+                checkEqual(1, raw.version, "format version");
+                checkEqual('{"player_42":{"group:1":true}}', canonical(raw.favorites), "stored favorites");
+
+                var reopened:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name);
+                checkEqual('{"player_42":{"group:1":true}}', canonical(reopened.read()), "reopened storage reads favorites");
+            }
+            finally
+            {
+                deleteTestStorage(name);
+            }
+        }
+
+        private function testSharedObjectV1Migration():void
+        {
+            var name:String = "tso_star_favorites_test_v1_" + new Date().time;
+            var v1:SharedObject = SharedObject.getLocal(name, "/");
+            try
+            {
+                v1.data.version = 1;
+                v1.data.favorites = {player_42: {"group:6": true}};
+                checkEqual(SharedObjectFlushStatus.FLUSHED, v1.flush(), "v1 SharedObject data stored");
+
+                var storage:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name);
+                var manager:cStarMenuFavoritesManager = createManager(storage, PLAYER_ID);
+                check(manager.isFavorite(createGroup(6)), "v1 SharedObject favorite is migrated");
+                check(storage.storageFile != null && storage.storageFile.exists, "migrated into JSON file");
+                checkEqual(0, findSharedObjectFiles(name).length, "old v1 SharedObject removed after migration");
+            }
+            finally
+            {
+                v1.clear();
+                deleteTestStorage(name);
+            }
         }
 
         private function testLegacyMigration():void
         {
             var name:String = "tso_star_favorites_test_legacy_" + new Date().time;
             var legacy:SharedObject = SharedObject.getLocal(name);
-            legacy.data.favorites = {player_42: {"group:7": true}};
-            checkEqual(SharedObjectFlushStatus.FLUSHED, legacy.flush(), "legacy data stored like the first version did");
-            note("legacy file: " + findSharedObjectFiles(name).join(", "));
+            try
+            {
+                legacy.data.favorites = {player_42: {"group:7": true}};
+                checkEqual(SharedObjectFlushStatus.FLUSHED, legacy.flush(), "legacy data stored like the first version did");
+                note("legacy file: " + findSharedObjectFiles(name).join(", "));
 
-            var manager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(name), PLAYER_ID);
-            check(manager.isFavorite(createGroup(7)), "legacy favorite is available");
-            check(legacy.data.favorites == null, "legacy data is removed");
-            var current:SharedObject = SharedObject.getLocal(name, "/");
-            checkEqual('{"player_42":{"group:7":true}}', canonical(current.data.favorites), "data moved to the root storage");
-            checkEqual(name + ".sol", findSharedObjectFiles(name).join(","), "only the new file is left");
-            current.clear();
+                var storage:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name);
+                var manager:cStarMenuFavoritesManager = createManager(storage, PLAYER_ID);
+                check(manager.isFavorite(createGroup(7)), "legacy favorite is available");
+                check(legacy.data.favorites == null, "legacy data is removed");
+                check(storage.storageFile != null && storage.storageFile.exists, "data moved to JSON file");
+                checkEqual(0, findSharedObjectFiles(name).length, "legacy .sol file removed");
+            }
+            finally
+            {
+                legacy.clear();
+                deleteTestStorage(name);
+            }
         }
 
-        private function testDamagedLegacyData():void
+        private function testDamagedFileAndLegacyData():void
         {
             var name:String = "tso_star_favorites_test_damaged_" + new Date().time;
             var legacy:SharedObject = SharedObject.getLocal(name);
-            legacy.data.favorites = "broken";
-            checkEqual(SharedObjectFlushStatus.FLUSHED, legacy.flush(), "damaged legacy data stored");
+            try
+            {
+                legacy.data.favorites = "broken";
+                checkEqual(SharedObjectFlushStatus.FLUSHED, legacy.flush(), "damaged legacy data stored");
 
-            var manager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(name), PLAYER_ID);
-            check(!manager.isFavorite(createGroup(1)), "damaged data is ignored");
-            checkEqual(true, manager.toggleFavorite(createGroup(2)), "toggle works");
-            var current:SharedObject = SharedObject.getLocal(name, "/");
-            checkEqual('{"player_42":{"group:2":true}}', canonical(current.data.favorites), "only valid data is stored");
-            current.clear();
-            legacy.clear();
-            checkEqual(0, findSharedObjectFiles(name).length, "cleanup");
+                var storage:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(name);
+                var manager:cStarMenuFavoritesManager = createManager(storage, PLAYER_ID);
+                check(!manager.isFavorite(createGroup(1)), "damaged legacy data is ignored");
+
+                writeUtf8(storage.storageFile, "{not valid json");
+                var brokenFileManager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(name), PLAYER_ID);
+                check(!brokenFileManager.isFavorite(createGroup(1)), "corrupted JSON file is ignored");
+                checkEqual(true, brokenFileManager.toggleFavorite(createGroup(2)), "toggle works after corrupted JSON");
+                checkEqual('{"player_42":{"group:2":true}}', canonical(new cStarMenuFavoritesStorage(name).read()), "only valid data is stored");
+            }
+            finally
+            {
+                legacy.clear();
+                deleteTestStorage(name);
+            }
         }
 
         private function prepareRestart():void
         {
-            SharedObject.getLocal(RESTART_STORAGE, "/").clear();
-            SharedObject.getLocal(RESTART_LEGACY_STORAGE, "/").clear();
+            deleteTestStorage(RESTART_STORAGE);
+            deleteTestStorage(RESTART_ROTATED_STORAGE);
+            deleteTestStorage(RESTART_V1_STORAGE);
+            deleteTestStorage(RESTART_LEGACY_STORAGE);
+
             var manager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(RESTART_STORAGE), PLAYER_ID);
             check(manager.setFavorite(createGroup(5), true), "group stored");
             check(manager.setFavorite(createBuffVO("AddResource", "Wood"), true), "buff stored");
+
+            var rotatedManager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(RESTART_ROTATED_STORAGE), PLAYER_ID);
+            check(rotatedManager.setFavorite(createGroup(11), true), "rotated group stored");
+            check(rotatedManager.setFavorite(createBuffVO("ProductivityBuff", null), true), "rotated buff stored");
+
+            var v1:SharedObject = SharedObject.getLocal(RESTART_V1_STORAGE, "/");
+            v1.data.version = 1;
+            v1.data.favorites = {player_42: {"group:8": true}};
+            checkEqual(SharedObjectFlushStatus.FLUSHED, v1.flush(), "v1 data stored");
+
             var legacy:SharedObject = SharedObject.getLocal(RESTART_LEGACY_STORAGE);
             legacy.data.favorites = {player_42: {"group:9": true}};
             checkEqual(SharedObjectFlushStatus.FLUSHED, legacy.flush(), "legacy data stored");
@@ -318,20 +423,65 @@ package GUI.GAME
 
         private function testRestartPersistence():void
         {
-            var manager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(RESTART_STORAGE), PLAYER_ID);
-            check(manager.isFavorite(createGroup(5)), "group favorite restored");
-            check(manager.isFavorite(createBuff("AddResource", "Wood")), "buff favorite restored");
-            check(!manager.isFavorite(createGroup(6)), "no other favorites");
-            SharedObject.getLocal(RESTART_STORAGE, "/").clear();
+            try
+            {
+                var manager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(RESTART_STORAGE), PLAYER_ID);
+                check(manager.isFavorite(createGroup(5)), "group favorite restored");
+                check(manager.isFavorite(createBuff("AddResource", "Wood")), "buff favorite restored");
+                check(!manager.isFavorite(createGroup(6)), "no other favorites");
+            }
+            finally
+            {
+                deleteTestStorage(RESTART_STORAGE);
+            }
+        }
+
+        private function testAppIdRotationPersistence():void
+        {
+            try
+            {
+                var manager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(RESTART_ROTATED_STORAGE), PLAYER_ID);
+                check(manager.isFavorite(createGroup(11)), "group favorite restored across AppID rotation");
+                check(manager.isFavorite(createBuff("ProductivityBuff", null)), "buff favorite restored across AppID rotation");
+                check(!manager.isFavorite(createGroup(6)), "no unexpected favorites");
+            }
+            finally
+            {
+                deleteTestStorage(RESTART_ROTATED_STORAGE);
+            }
+        }
+
+        private function testRestartV1Migration():void
+        {
+            try
+            {
+                var storage:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(RESTART_V1_STORAGE);
+                var manager:cStarMenuFavoritesManager = createManager(storage, PLAYER_ID);
+                check(manager.isFavorite(createGroup(8)), "v1 SharedObject favorite restored after restart");
+                check(storage.storageFile != null && storage.storageFile.exists, "migrated to file after restart");
+                checkEqual(0, findSharedObjectFiles(RESTART_V1_STORAGE).length, "v1 SharedObject cleared");
+            }
+            finally
+            {
+                deleteTestStorage(RESTART_V1_STORAGE);
+            }
         }
 
         private function testRestartMigration():void
         {
-            var manager:cStarMenuFavoritesManager = createManager(new cStarMenuFavoritesStorage(RESTART_LEGACY_STORAGE), PLAYER_ID);
-            check(manager.isFavorite(createGroup(9)), "legacy favorite restored");
-            check(SharedObject.getLocal(RESTART_LEGACY_STORAGE).data.favorites == null, "legacy data removed");
-            checkEqual(RESTART_LEGACY_STORAGE + ".sol", findSharedObjectFiles(RESTART_LEGACY_STORAGE).join(","), "only the new file is left");
-            SharedObject.getLocal(RESTART_LEGACY_STORAGE, "/").clear();
+            try
+            {
+                var storage:cStarMenuFavoritesStorage = new cStarMenuFavoritesStorage(RESTART_LEGACY_STORAGE);
+                var manager:cStarMenuFavoritesManager = createManager(storage, PLAYER_ID);
+                check(manager.isFavorite(createGroup(9)), "legacy favorite restored");
+                check(SharedObject.getLocal(RESTART_LEGACY_STORAGE).data.favorites == null, "legacy data removed");
+                check(storage.storageFile != null && storage.storageFile.exists, "migrated to JSON file");
+                checkEqual(0, findSharedObjectFiles(RESTART_LEGACY_STORAGE).length, "legacy .sol removed");
+            }
+            finally
+            {
+                deleteTestStorage(RESTART_LEGACY_STORAGE);
+            }
         }
 
         // ---- performance ----
@@ -484,6 +634,68 @@ package GUI.GAME
             buffVO.buffName_string = buffType;
             buffVO.resourceName_string = resourceName;
             return buffVO;
+        }
+
+        private static function deleteTestStorage(name:String):void
+        {
+            try
+            {
+                SharedObject.getLocal(name, "/").clear();
+            }
+            catch (e1:Error)
+            {
+            }
+            try
+            {
+                SharedObject.getLocal(name).clear();
+            }
+            catch (e2:Error)
+            {
+            }
+            try
+            {
+                var file:File = new cStarMenuFavoritesStorage(name).storageFile;
+                if (file != null && file.exists)
+                {
+                    file.deleteFile();
+                }
+            }
+            catch (e3:Error)
+            {
+            }
+        }
+
+        private static function readUtf8(file:File):String
+        {
+            var stream:FileStream = new FileStream();
+            try
+            {
+                stream.open(file, FileMode.READ);
+                return stream.readUTFBytes(stream.bytesAvailable);
+            }
+            finally
+            {
+                stream.close();
+            }
+            return null;
+        }
+
+        private static function writeUtf8(file:File, content:String):void
+        {
+            if (file.parent != null && !file.parent.exists)
+            {
+                file.parent.createDirectory();
+            }
+            var stream:FileStream = new FileStream();
+            try
+            {
+                stream.open(file, FileMode.WRITE);
+                stream.writeUTFBytes(content);
+            }
+            finally
+            {
+                stream.close();
+            }
         }
 
         /**
