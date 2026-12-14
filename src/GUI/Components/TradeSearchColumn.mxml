@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <mx:Canvas xmlns:mx="http://www.adobe.com/2006/mxml" xmlns:gui="GUI.Components.*"
     width="191" height="294">
     <mx:Script><![CDATA[
@@ -59,6 +59,37 @@
             var search:* = cLocaManager.GetInstance().GetText(LOCA_GROUP.LABELS, "Search");
             _TradeSearchColumn_CustomLabel2.text = ((search == undefined) ? null : String(search));
             searchBtn.toolTip = ((search == undefined) ? null : String(search));
+        }
+
+        // Copies keep each search independent of the mutable filter renderer data.
+        public function captureFilters():Array
+        {
+            var result:Array = [];
+            for (var i:int = 0; i < FILTER_CATEGORIES.length; i++)
+                result[i] = filterData != null && i < filterData.length ? filterData[i].selected : i != DEALS_I_CANT_AFFORD;
+            return result;
+        }
+
+        public function restoreFilters(value:Array):void
+        {
+            var allSelected:Boolean = true;
+            for (var i:int = 0; i < value.length; i++)
+            {
+                filterSelectState[i] = value[i];
+                if (filterData != null && i < filterData.length)
+                    filterData[i].selected = value[i];
+                if (!value[i]) allSelected = false;
+            }
+            selectAllCheckBox.selected = allSelected;
+            if (filterData != null) filterList.dataProvider = filterData;
+            filterList.invalidateList();
+        }
+
+        public function matchesFilters(trade:cTradeObject, selection:Array):Boolean
+        {
+            var category:int = getFilterNo(trade);
+            return category >= 0 && selection[category] &&
+                (!showCantAfford || checkAffordable(trade) || selection[DEALS_I_CANT_AFFORD]);
         }
 
         public function getPreFilteredVector():Vector.<Object>
@@ -173,7 +204,7 @@
             this.filterData[EVENT_ITEMS] = {
                 "name_string":cLocaManager.GetInstance().GetText(LOCA_GROUP.LABELS, FILTER_CATEGORIES[EVENT_ITEMS]),
                 "amount":0,
-                "selected":this.filterSelectState[6]
+                "selected":this.filterSelectState[5]
             };
             this.filterData[ADVENTURES] = {
                 "name_string":cLocaManager.GetInstance().GetText(LOCA_GROUP.LABELS, FILTER_CATEGORIES[ADVENTURES]),

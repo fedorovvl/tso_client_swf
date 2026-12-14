@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <gui:BasicPanel xmlns:mx="http://www.adobe.com/2006/mxml" xmlns:gui="GUI.Components.*"
     xmlns:datagrid="GUI.Components.DataGrid.*" xmlns:renderer="GUI.Components.ItemRenderer.*"
     width="750" height="492">
@@ -410,12 +410,13 @@
         <mx:ViewStack id="detailsStack" creationPolicy="all" left="5" right="5" top="0" bottom="32" />
             <!-- ViewStack pages: created here, attached to detailsStack in childrenCreated(). -->
             <mx:Canvas id="buyPage" percentWidth="100" percentHeight="100">
+                <gui:CustomToggleButtonBar id="searchTabs" left="8" right="7" bottom="0" height="27" buttonStyleName="tab" selectedButtonTextStyleName="tabSelected" />
                 <mx:Canvas width="529" height="25" styleName="detailsHeader" left="3" top="0" />
-                <mx:Canvas width="519" styleName="detailsContentBox" left="8" top="25" bottom="33" />
-                <datagrid:TradeBuyingTabDataGrid id="offersList" width="519" headerHeight="20" variableRowHeight="true" top="3" left="8" bottom="34" backgroundAlpha="0" borderColor="7693901" borderThickness="0" headerStyleName="mailDataGridHeader" horizontalGridLineColor="7693901" horizontalGridLines="true" iconColor="13077059" rollOverColor="7957587" selectionColor="8482380" verticalAlign="middle" verticalGridLineColor="7693901" />
-                <gui:TradeSearchColumn id="offerSearch" right="7" top="3" bottom="33" />
+                <mx:Canvas width="519" styleName="detailsContentBox" left="8" top="25" bottom="63" />
+                <datagrid:TradeBuyingTabDataGrid id="offersList" width="519" headerHeight="20" variableRowHeight="true" top="3" left="8" bottom="64" backgroundAlpha="0" borderColor="7693901" borderThickness="0" headerStyleName="mailDataGridHeader" horizontalGridLineColor="7693901" horizontalGridLines="true" iconColor="13077059" rollOverColor="7957587" selectionColor="8482380" verticalAlign="middle" verticalGridLineColor="7693901" />
+                <gui:TradeSearchColumn id="offerSearch" right="7" top="3" bottom="63" />
                 <gui:CustomText id="SearchNoResultFound" width="505" height="60" visible="false" textAlign="center" verticalCenter="0" left="17" />
-                <gui:ReversableHBox id="buyButtonBox" styleName="detailsSubHeader" height="32" bottom="0" left="8" right="7" verticalAlign="middle" horizontalAlign="left" paddingTop="3" paddingLeft="5">
+                <gui:ReversableHBox id="buyButtonBox" styleName="detailsSubHeader" height="32" bottom="30" left="8" right="7" verticalAlign="middle" horizontalAlign="left" paddingTop="3" paddingLeft="5">
                     <gui:StandardButton id="refreshOffers" width="32" height="27" />
                     <gui:StandardButton id="btnAcceptOffer" width="150" height="26" enabled="false" />
                     <gui:StandardButton id="btnOffersPrevPage" width="32" height="27" />
