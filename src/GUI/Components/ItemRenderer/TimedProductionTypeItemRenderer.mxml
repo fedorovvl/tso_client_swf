@@ -279,6 +279,8 @@
         override protected function childrenCreated():void
         {
             super.childrenCreated();
+            this.horizontalScrollPolicy = "off";
+            this.verticalScrollPolicy = "off";
             this.setStyle("backgroundAlpha", 1);
             this.setStyle("backgroundSize", "100%");
             StarIcon.source = gAssetManager.GetBitmap("SmallIconStar");
