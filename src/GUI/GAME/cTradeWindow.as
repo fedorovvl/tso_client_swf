@@ -52,6 +52,9 @@
         private var mGI:cGameInterface;
         private var mUserPlacedOffers:ArrayCollection;
         private var offersListPageIndex:int;
+        private var searchStates:Array = [];
+        private var activeSearch:int = 0;
+        private var switchingSearch:Boolean = false;
         private var mIsTradeAcceptedRecently:Boolean = false;
         private var mSlotPos:int = 0;
         private var lastSellingUpdate:int;
@@ -165,7 +168,7 @@
             this.sortAndFilterTrades(_arg_1);
             this.selectedOffer = null;
             this.mPanel.btnAcceptOffer.enabled = false;
-            this.mPanel.SearchNoResultFound.visible = ((this.mOffersOnDisplay.source.length == 0) && (gMisc.Trim_string(this.mPanel.offerSearch.searchInput.text).length > 0));
+            this.mPanel.SearchNoResultFound.visible = this.mOffersOnDisplay.length == 0;
         }
 
         override public function Show():void
@@ -194,10 +197,18 @@
 
         private function sortAndFilterTrades(_arg_1:Event, _arg_2:Boolean=false):void
         {
-            var _local_3:Vector.<Object> = this.mPanel.offerSearch.getPreFilteredVector();
+            if (switchingSearch) return;
+            saveSearchState();
+            updateSearchTabs();
+            this.selectedOffer = null;
+            this.mPanel.offersList.selectedIndex = -1;
+            this.mPanel.btnAcceptOffer.enabled = false;
+            var _local_3:Vector.<Object> = activeSearch == 5
+                ? Vector.<Object>(gMisc.iterableToArray(this.mAvailableOfferVector))
+                : this.mPanel.offerSearch.getPreFilteredVector();
             this.mOffersOnDisplay.source = gMisc.iterableToArray(_local_3.filter(this.searchFilter));
             this.headerClicked(new DataGridEvent("refresh"));
-            this.mPanel.SearchNoResultFound.visible = (this.mAvailableOfferVector.length <= 0);
+            this.mPanel.SearchNoResultFound.visible = (this.mOffersOnDisplay.length == 0);
             var _local_4:int = ((_arg_2) ? this.offersListPageIndex : 0);
             this.refreshOffersListDataProvider(_local_4, this.mOffersOnDisplay);
         }
@@ -419,20 +430,86 @@
 
         public function searchFilter(_arg_1:cTradeObject, _arg_2:int=0, _arg_3:Vector.<Object>=null):Boolean
         {
-            var _local_4:String = gMisc.Trim_string(this.mPanel.offerSearch.searchInput.text.toLocaleLowerCase());
-            if (_arg_1.senderName.toLocaleLowerCase().search(_local_4) != -1)
+            if (activeSearch != 5)
+                return matchesSearch(_arg_1, this.mPanel.offerSearch.searchInput.text);
+            var hasSearch:Boolean = false;
+            for each (var state:Object in searchStates)
             {
-                return (true);
-            };
-            if (Tradeable(_arg_1.offer).getName().toLocaleLowerCase().search(_local_4) != -1)
+                if (gMisc.Trim_string(state.query).length == 0) continue;
+                hasSearch = true;
+                if (matchesSearch(_arg_1, state.query) && this.mPanel.offerSearch.matchesFilters(_arg_1, state.filters))
+                    return true;
+            }
+            return !hasSearch;
+        }
+
+        private function matchesSearch(trade:cTradeObject, query:String):Boolean
+        {
+            query = gMisc.Trim_string(query.toLocaleLowerCase());
+            return trade.senderName.toLocaleLowerCase().indexOf(query) != -1 ||
+                Tradeable(trade.offer).getName().toLocaleLowerCase().indexOf(query) != -1 ||
+                Tradeable(trade.costs).getName().toLocaleLowerCase().indexOf(query) != -1;
+        }
+
+        private function saveSearchState():void
+        {
+            if (activeSearch >= searchStates.length || switchingSearch) return;
+            var state:Object = searchStates[activeSearch];
+            if (activeSearch != 5)
             {
-                return (true);
-            };
-            if (Tradeable(_arg_1.costs).getName().toLocaleLowerCase().search(_local_4) != -1)
+                state.query = this.mPanel.offerSearch.searchInput.text;
+                state.filters = this.mPanel.offerSearch.captureFilters();
+            }
+            state.page = offersListPageIndex;
+            state.sort = currentSortOn;
+            state.reverse = reverseSort;
+        }
+
+        private function updateSearchTabs():void
+        {
+            if (searchStates.length == 0) return;
+            var labels:Array = [];
+            for (var i:int = 0; i < 5; i++)
             {
-                return (true);
-            };
-            return (false);
+                var query:String = gMisc.Trim_string(searchStates[i].query);
+                labels.push({label: query.length ? (query.length > 16 ? query.substr(0, 15) + "..." : query) : "Search " + (i + 1), toolTip: query.length ? query : "Search " + (i + 1)});
+            }
+            labels.push({label: "All searches", toolTip: "Combined results of non-empty searches"});
+            this.mPanel.searchTabs.dataProvider = labels;
+            this.mPanel.searchTabs.selectedIndex = activeSearch;
+        }
+
+        private function updateSearchTabTooltips(event:FlexEvent):void
+        {
+            for (var i:int = 0; i < this.mPanel.searchTabs.numChildren; i++)
+            {
+                var button:mx.controls.Button = this.mPanel.searchTabs.getChildAt(i) as mx.controls.Button;
+                if (button != null && i < this.mPanel.searchTabs.dataProvider.length)
+                {
+                    var tip:String = this.mPanel.searchTabs.dataProvider[i].toolTip;
+                    if (button.toolTip != tip) button.toolTip = tip;
+                }
+            }
+        }
+
+        private function switchSearchHandler(event:ItemClickEvent):void
+        {
+            if (event.index == activeSearch) return;
+            saveSearchState();
+            activeSearch = event.index;
+            var state:Object = searchStates[activeSearch];
+            switchingSearch = true;
+            this.mPanel.offerSearch.searchInput.text = state.query;
+            this.mPanel.offerSearch.restoreFilters(state.filters);
+            this.mPanel.offerSearch.enabled = activeSearch != 5;
+            currentSortOn = state.sort;
+            reverseSort = state.reverse;
+            offersListPageIndex = state.page;
+            this.selectedOffer = null;
+            this.mPanel.offersList.selectedIndex = -1;
+            this.mPanel.btnAcceptOffer.enabled = false;
+            switchingSearch = false;
+            sortAndFilterTrades(null, true);
         }
 
         private function deleteHistoryTradeHandler(_arg_1:ListEvent):void
@@ -468,7 +545,7 @@
 
         protected function nextOfferPage(_arg_1:MouseEvent):void
         {
-            if (this.offersListPageIndex < int((this.mOffersOnDisplay.length / PAGE_SIZE)))
+            if ((this.offersListPageIndex + 1) * PAGE_SIZE < this.mOffersOnDisplay.length)
             {
                 this.refreshOffersListDataProvider((this.offersListPageIndex + 1), this.mOffersOnDisplay);
             };
@@ -476,9 +553,12 @@
 
         public function refreshGUI(_arg_1:Boolean=false):void
         {
+            // setData emits CHANGE; filter once after rebuilding, preserving the page on updates.
+            switchingSearch = true;
             this.mPanel.offerSearch.setData(this.mAvailableOfferVector, true);
+            switchingSearch = false;
             this.sortAndFilterTrades(null, _arg_1);
-            this.mPanel.SearchNoResultFound.visible = false;
+            this.mPanel.SearchNoResultFound.visible = this.mOffersOnDisplay.length == 0;
         }
 
         private function removeTradeAndRearrange(_arg_1:cTradeObject):void
@@ -817,6 +897,11 @@
             this.mPanel.btnPin.visible = true;
             this.mPanel.btnClose.addEventListener(MouseEvent.CLICK, this.closePanelHandler);
             this.mPanel.btnPin.addEventListener(MouseEvent.CLICK, this.pinPanelHandler);
+            for (var searchIndex:int = 0; searchIndex < 6; searchIndex++)
+                searchStates.push({query: "", filters: this.mPanel.offerSearch.captureFilters(), page: 0, sort: "offer", reverse: false});
+            updateSearchTabs();
+            this.mPanel.searchTabs.addEventListener(ItemClickEvent.ITEM_CLICK, switchSearchHandler);
+            this.mPanel.searchTabs.addEventListener(FlexEvent.UPDATE_COMPLETE, updateSearchTabTooltips);
             this.mPanel.refreshOffers.addEventListener(MouseEvent.CLICK, this.refreshOffersHandler);
             this.mPanel.buttonBar.addEventListener(ItemClickEvent.ITEM_CLICK, this.togglePanelHandler);
             this.mPanel.btnPlaceOffer.addEventListener(MouseEvent.CLICK, this.placeNewOfferHandler);
@@ -955,11 +1040,12 @@
 
         private function refreshOffersListDataProvider(_arg_1:uint, _arg_2:ArrayCollection):void
         {
+            _arg_1 = Math.min(_arg_1, Math.max(0, Math.ceil(_arg_2.length / PAGE_SIZE) - 1));
             this.offersListPageIndex = _arg_1;
             var _local_3:int = (_arg_1 * PAGE_SIZE);
             var _local_4:ArrayCollection = new ArrayCollection(_arg_2.source.slice(_local_3, (_local_3 + PAGE_SIZE)));
             this.mPanel.offersList.dataProvider = _local_4;
-            this.mPanel.txtOffersPage.text = (((_arg_1 + 1) + "/") + (int((_arg_2.length / PAGE_SIZE)) + 1));
+            this.mPanel.txtOffersPage.text = (((_arg_1 + 1) + "/") + Math.max(1, Math.ceil(_arg_2.length / PAGE_SIZE)));
         }
 
         public function setSortForAvailableOffers(_arg_1:DataGridEvent=null):void
